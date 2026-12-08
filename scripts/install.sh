@@ -2,7 +2,7 @@
 # Copy Notchy.app to ~/Applications and add the PermissionRequest hook to ~/.claude/settings.json
 set -euo pipefail
 cd "$(dirname "$0")/.."
-[ -d build/Notchy.app ] || scripts/build.sh
+scripts/build.sh   # always rebuild so the installed app matches the source
 mkdir -p "$HOME/Applications"
 pkill -x Notchy 2>/dev/null || true
 rm -rf "$HOME/Applications/Notchy.app"

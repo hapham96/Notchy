@@ -39,6 +39,12 @@ enum HookClient {
         if let obj = try? JSONSerialization.jsonObject(with: input),
            let line = try? JSONSerialization.data(withJSONObject: obj) {
             payload = line
+            // Debug trail: only the time and tool name, never the tool input.
+            let tool = (obj as? [String: Any])?["tool_name"] as? String ?? "?"
+            let entry = "\(ISO8601DateFormatter().string(from: Date())) \(tool)\n"
+            let log = Paths.dir.appendingPathComponent("hook.log")
+            if let h = try? FileHandle(forWritingTo: log) { h.seekToEndOfFile(); h.write(Data(entry.utf8)); try? h.close() }
+            else { try? Data(entry.utf8).write(to: log) }
         }
         payload.append(0x0A)
 
