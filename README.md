@@ -17,6 +17,8 @@ scripts/install.sh    # chép vào ~/Applications, thêm hook PermissionRequest 
 scripts/uninstall.sh  # gỡ hook và app
 ```
 
+**Hạn mức theo tài khoản**: % đã dùng của phiên 5 giờ và tuần cho từng tài khoản Claude đã đăng nhập Claude Code (lấy từ Anthropic bằng thông tin đăng nhập Claude Code trong Keychain), cùng Codex (đọc `~/.codex/sessions`). Khi token trong Keychain hết hạn — Claude Code CLI chỉ tự làm mới khi bạn chạy `claude` — Notchy làm mới giống hệt cách CLI làm và ghi token mới lại vào đúng mục Keychain đó; nếu CLI vừa làm mới trước thì giữ bản của CLI. Token chỉ gửi tới Anthropic, không ghi log.
+
 **Cảnh báo credits**: với tài khoản bật "dùng thêm" (usage credits), khi phiên 5 giờ hoặc tuần đạt 90% notch hiện ⚠ cam; khi chạm 100% hoặc credits tăng, hiện $ đỏ nhấp nháy, thú cưng cầm đồng xu, và notch tự mở tab Claude một lần (kèm âm báo). Tự kiểm tra mỗi 5 phút (2 phút khi đã quá 80%).
 
 **Giao diện**: 5 kiểu — Mặc định, Pixel, Cassette, Cực quang, Giấy. Bấm biểu tượng bảng màu ở góc phải notch để đổi.

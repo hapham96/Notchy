@@ -184,9 +184,13 @@ final class PlanLimitsService: ObservableObject {
     nonisolated private static func fetchClaude() async -> [AccountUsage] {
         var result: [String: AccountUsage] = [:]
         for service in keychainServices() {
-            guard let creds = readCredentials(service) else { continue }
+            guard var creds = readCredentials(service) else { continue }
             let isDefault = service == "Claude Code-credentials"
-            if let exp = creds.expiresAt, exp < Date() { continue }   // stale login; cached numbers stay
+            if let exp = creds.expiresAt, exp < Date().addingTimeInterval(60) {
+                // Claude Code only refreshes its token when the CLI runs; do the same refresh it would.
+                guard let fresh = await refreshCredentials(service) else { continue }   // cached numbers stay
+                creds = fresh
+            }
             guard let profile = await getJSON("https://api.anthropic.com/api/oauth/profile", token: creds.token).json,
                   let account = profile["account"] as? [String: Any],
                   let uuid = account["uuid"] as? String else { continue }
@@ -245,6 +249,84 @@ final class PlanLimitsService: ObservableObject {
               let token = oauth["accessToken"] as? String else { return nil }
         let exp = (oauth["expiresAt"] as? Double).map { Date(timeIntervalSince1970: $0 / 1000) }
         return (token, exp, oauth["subscriptionType"] as? String)
+    }
+
+    nonisolated private static let tokenURL = "https://platform.claude.com/v1/oauth/token"
+    nonisolated private static let clientID = "9d1c250a-e61b-44d9-88ed-5944d1962f5e"   // Claude Code's public OAuth client
+
+    /// Refreshes an expired Claude Code login the way the CLI does and writes the new tokens back to
+    /// the same Keychain item, so Claude Code keeps working with them. Tokens never leave this process
+    /// except to Anthropic, and are never logged.
+    nonisolated private static func refreshCredentials(_ service: String) async -> (token: String, expiresAt: Date?, plan: String?)? {
+        guard let (account, blob) = readItem(service),
+              var oauth = blob["claudeAiOauth"] as? [String: Any],
+              let refresh = oauth["refreshToken"] as? String, !refresh.isEmpty else { return nil }
+        var body: [String: Any] = ["grant_type": "refresh_token", "refresh_token": refresh, "client_id": clientID]
+        if let scopes = oauth["scopes"] as? [String], !scopes.isEmpty { body["scope"] = scopes.joined(separator: " ") }
+        var req = URLRequest(url: URL(string: tokenURL)!)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        req.timeoutInterval = 15
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let access = obj["access_token"] as? String else { return nil }
+        let expires = Date().addingTimeInterval((obj["expires_in"] as? Double) ?? 3600)
+        oauth["accessToken"] = access
+        oauth["refreshToken"] = (obj["refresh_token"] as? String) ?? refresh
+        oauth["expiresAt"] = Int(expires.timeIntervalSince1970 * 1000)
+        var updated = blob
+        updated["claudeAiOauth"] = oauth
+
+        // If Claude Code refreshed in the meantime its tokens win; ours are simply not saved.
+        if let (_, now) = readItem(service),
+           ((now["claudeAiOauth"] as? [String: Any])?["refreshToken"] as? String) == refresh {
+            writeItem(service: service, account: account, blob: updated)
+        }
+        return (access, expires, oauth["subscriptionType"] as? String)
+    }
+
+    /// The Keychain item's account name and decoded JSON.
+    nonisolated private static func readItem(_ service: String) -> (String, [String: Any])? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecReturnAttributes as String: true,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess,
+              let attrs = out as? [String: Any], let account = attrs[kSecAttrAccount as String] as? String else { return nil }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = ["find-generic-password", "-s", service, "-a", account, "-w"]
+        let pipe = Pipe()
+        p.standardOutput = pipe
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return nil }
+        let raw = pipe.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        guard p.terminationStatus == 0, let obj = try? JSONSerialization.jsonObject(with: raw) as? [String: Any] else { return nil }
+        return (account, obj)
+    }
+
+    /// Updates the item through `security -i` so the secret goes over stdin, not the process list.
+    nonisolated private static func writeItem(service: String, account: String, blob: [String: Any]) {
+        guard let json = try? JSONSerialization.data(withJSONObject: blob) else { return }
+        let hex = json.map { String(format: "%02x", $0) }.joined()
+        func quote(_ s: String) -> String { "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\"" }
+        let cmd = "add-generic-password -U -a \(quote(account)) -s \(quote(service)) -X \(hex)\n"
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/security")
+        p.arguments = ["-i"]
+        let input = Pipe()
+        p.standardInput = input
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return }
+        input.fileHandleForWriting.write(Data(cmd.utf8))
+        try? input.fileHandleForWriting.close()
+        p.waitUntilExit()
     }
 
     nonisolated private static func getJSON(_ url: String, token: String) async -> (json: [String: Any]?, status: Int) {
