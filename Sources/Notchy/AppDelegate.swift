@@ -1,0 +1,277 @@
+import AppKit
+import Carbon
+import Combine
+import SwiftUI
+
+enum Tab: String, CaseIterable {
+    case music, claude, system, looks
+    static let main: [Tab] = [.music, .claude, .system]
+    var title: String {
+        switch self {
+        case .music: return "Nhạc"
+        case .claude: return "Claude"
+        case .system: return "Hệ thống"
+        case .looks: return "Giao diện"
+        }
+    }
+    var icon: String {
+        switch self {
+        case .music: return "music.note"
+        case .claude: return "sparkles"
+        case .system: return "cpu"
+        case .looks: return "paintpalette"
+        }
+    }
+}
+
+@MainActor
+final class AppState: ObservableObject {
+    @Published var expanded = false
+    @Published var tab: Tab = .music
+    @Published var notchSize = CGSize(width: 200, height: 32)
+    /// The panel is sized for the tallest content; the black shape only grows as far as the current tab needs.
+    let panelSize = CGSize(width: 660, height: 400)
+
+    func expandedSize(approvals: Int, accounts: Int, banner: Bool = false) -> CGSize {
+        if approvals > 0 { return CGSize(width: panelSize.width, height: 262) }
+        switch tab {
+        case .claude:
+            let h = 252 + CGFloat(max(0, accounts - 1)) * 54 + (banner ? 34 : 0)
+            return CGSize(width: panelSize.width, height: min(panelSize.height, h))
+        default: return CGSize(width: panelSize.width, height: 252)
+        }
+    }
+}
+
+final class NotchPanel: NSPanel {
+    override var canBecomeKey: Bool { false }
+    override var canBecomeMain: Bool { false }
+}
+
+final class FirstMouseHostingView<Content: View>: NSHostingView<Content> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    let state = AppState()
+    let music = MusicService()
+    let usage = UsageService()
+    let limits = PlanLimitsService()
+    let theme = ThemeStore()
+    let system = SystemService()
+    let approvals = ApprovalCenter()
+    let pet = PetModel()
+
+    private var panel: NotchPanel!
+    private var petPanel: NotchPanel?
+    private var monitors: [Any] = []
+    private var collapseWork: DispatchWorkItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
+                           backing: .buffered, defer: false)
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = false
+        panel.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 3)
+        panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        panel.isMovable = false
+        panel.ignoresMouseEvents = true
+        panel.acceptsMouseMovedEvents = true
+
+        let root = RootView()
+            .environmentObject(state)
+            .environmentObject(music)
+            .environmentObject(usage)
+            .environmentObject(limits)
+            .environmentObject(theme)
+            .environmentObject(system)
+            .environmentObject(approvals)
+            .environmentObject(pet)
+        let host = FirstMouseHostingView(rootView: root)
+        host.sizingOptions = []
+        panel.contentView = host
+        layoutPanel()
+        panel.orderFrontRegardless()
+
+        NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
+        ) { [weak self] _ in Task { @MainActor in self?.layoutPanel() } }
+
+        let handler: (NSEvent) -> Void = { [weak self] _ in
+            Task { @MainActor in self?.mouseMoved() }
+        }
+        if let g = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: handler) {
+            monitors.append(g)
+        }
+        if let l = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDragged], handler: { e in
+            handler(e); return e
+        }) { monitors.append(l) }
+
+        approvals.onQueueChange = { [weak self] in self?.approvalsChanged() }
+        approvals.start()
+
+        pet.onEnabledChange = { [weak self] in self?.updatePet() }
+        updatePet()
+
+        alertSub = limits.$alert.receive(on: DispatchQueue.main).sink { [weak self] a in
+            Task { @MainActor in self?.creditAlertChanged(a) }
+        }
+        limits.startPolling()
+    }
+
+    // MARK: - Credit warnings
+
+    private var alertSub: AnyCancellable?
+
+    /// Open the notch on the Claude tab the first time each warning appears
+    /// (once per account, window and reset), then close it again after a few seconds.
+    private func creditAlertChanged(_ a: CreditAlert?) {
+        pet.credit = a?.level == .charging
+        guard let a else { return }
+        let seenKey = "creditAlertSeen"
+        guard UserDefaults.standard.string(forKey: seenKey) != a.key else { return }
+        UserDefaults.standard.set(a.key, forKey: seenKey)
+        guard approvals.queue.isEmpty else { return }
+        state.tab = .claude
+        setExpanded(true)
+        NSSound(named: a.level == .charging ? "Basso" : "Funk")?.play()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            guard let self, self.approvals.queue.isEmpty else { return }
+            let e = self.state.expandedSize(approvals: 0, accounts: self.limits.accounts.count, banner: true)
+            let f = self.panel.frame
+            let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
+            if !open.contains(NSEvent.mouseLocation) { self.setExpanded(false) }
+        }
+    }
+
+    // MARK: - Pet
+
+    private func updatePet() {
+        guard pet.enabled else { petPanel?.orderOut(nil); return }
+        if petPanel == nil {
+            let p = NotchPanel(contentRect: NSRect(origin: .zero, size: PetStage.box),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+            p.isOpaque = false
+            p.backgroundColor = .clear
+            p.hasShadow = false
+            p.level = NSWindow.Level(rawValue: NSWindow.Level.mainMenu.rawValue + 2)  // under the open notch
+            p.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+            let view = PetView().environmentObject(pet).environmentObject(music).environmentObject(theme)
+            let host = PetHostingView(rootView: view)
+            host.sizingOptions = []
+            host.onClick = { [weak self] in self?.pet.pet() }
+            host.onDoubleClick = { [weak self] in self?.resetPetPosition() }
+            host.onDrag = { [weak self] on in self?.pet.dragging = on }
+            host.onMoved = { o in UserDefaults.standard.set([o.x, o.y], forKey: "petOrigin") }
+            p.contentView = host
+            petPanel = p
+            placePet()
+        }
+        petPanel?.orderFrontRegardless()
+    }
+
+    private func defaultPetOrigin() -> NSPoint {
+        let s = screen
+        let n = state.notchSize
+        return NSPoint(x: s.frame.midX + n.width / 2 + 4, y: s.frame.maxY - n.height - PetStage.box.height + 26)
+    }
+
+    private func placePet() {
+        guard let p = petPanel else { return }
+        var origin = defaultPetOrigin()
+        if let saved = UserDefaults.standard.array(forKey: "petOrigin") as? [Double], saved.count == 2 {
+            let o = NSPoint(x: saved[0], y: saved[1])
+            if NSScreen.screens.contains(where: { $0.frame.insetBy(dx: -20, dy: -20).contains(NSPoint(x: o.x + 40, y: o.y + 40)) }) {
+                origin = o
+            }
+        }
+        p.setFrameOrigin(origin)
+    }
+
+    func resetPetPosition() {
+        UserDefaults.standard.removeObject(forKey: "petOrigin")
+        placePet()
+    }
+
+    // MARK: - Geometry
+
+    private var screen: NSScreen {
+        NSScreen.screens.first { $0.safeAreaInsets.top > 0 } ?? NSScreen.main ?? NSScreen.screens[0]
+    }
+
+    private func layoutPanel() {
+        let s = screen
+        var notch = CGSize(width: 200, height: max(24, s.frame.maxY - s.visibleFrame.maxY))
+        if s.safeAreaInsets.top > 0, let l = s.auxiliaryTopLeftArea, let r = s.auxiliaryTopRightArea {
+            notch = CGSize(width: s.frame.width - l.width - r.width, height: s.safeAreaInsets.top)
+        }
+        state.notchSize = notch
+        let size = state.panelSize
+        panel.setFrame(NSRect(x: s.frame.midX - size.width / 2, y: s.frame.maxY - size.height,
+                              width: size.width, height: size.height), display: true)
+        placePet()
+    }
+
+    /// Width of the collapsed black shape (wider when music shows its wings).
+    private var collapsedWidth: CGFloat {
+        RootView.collapsedWidth(notch: state.notchSize, music: music.now, alert: limits.alert)
+    }
+
+    // MARK: - Hover
+
+    private func mouseMoved() {
+        let p = NSEvent.mouseLocation
+        if let pf = petPanel?.frame, pet.enabled {
+            pet.pointerMoved(p, petCenter: CGPoint(x: pf.midX, y: pf.minY + 30))
+        }
+        let f = panel.frame
+        let n = state.notchSize
+        if state.expanded {
+            let e = state.expandedSize(approvals: approvals.queue.count, accounts: limits.accounts.count, banner: limits.alert != nil)
+            let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
+            if open.contains(p) {
+                collapseWork?.cancel(); collapseWork = nil
+            } else if approvals.queue.isEmpty, collapseWork == nil {
+                let w = DispatchWorkItem { [weak self] in self?.setExpanded(false) }
+                collapseWork = w
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+            }
+        } else {
+            let w = collapsedWidth + 16
+            let hot = NSRect(x: f.midX - w / 2, y: f.maxY - n.height - 4, width: w, height: n.height + 8)
+            if hot.contains(p) { setExpanded(true) }
+        }
+    }
+
+    private func setExpanded(_ on: Bool) {
+        collapseWork = nil
+        guard state.expanded != on else { return }
+        withAnimation(.spring(response: 0.36, dampingFraction: 0.82)) { state.expanded = on }
+        panel.ignoresMouseEvents = !on
+        if on {
+            music.refresh()
+            if state.tab == .claude { usage.refresh(); limits.refresh() }
+        }
+    }
+
+    // MARK: - Claude approvals
+
+    private func approvalsChanged() {
+        pet.alert = !approvals.queue.isEmpty
+        if approvals.queue.isEmpty {
+            HotKeys.shared.unregisterAll()
+            // Collapse unless the pointer is still over the panel.
+            if !panel.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation) { setExpanded(false) }
+        } else {
+            setExpanded(true)
+            if !HotKeys.shared.isRegistered {
+                HotKeys.shared.register(1, keyCode: kVK_ANSI_Y) { [weak self] in self?.approvals.respond(.allow) }
+                HotKeys.shared.register(2, keyCode: kVK_ANSI_N) { [weak self] in self?.approvals.respond(.deny) }
+                HotKeys.shared.register(3, keyCode: kVK_ANSI_A) { [weak self] in self?.approvals.respond(.allowAlways) }
+            }
+            NSSound(named: "Tink")?.play()
+        }
+    }
+}

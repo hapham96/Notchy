@@ -1,0 +1,29 @@
+# Notchy
+
+App macOS nhỏ biến notch thành bảng điều khiển, chạy hoàn toàn trên máy.
+
+- **Nhạc**: bài đang phát của Spotify / Apple Music, ảnh bìa, tua, play/pause/next.
+- **Claude**: token và chi phí ước tính (phiên 5 giờ, hôm nay, 7 ngày, dự án) đọc từ `~/.claude/projects`, không gọi mạng.
+- **Hệ thống**: CPU, RAM, pin, ổ đĩa, mạng, nhiệt. Chỉ đo khi tab đang mở.
+- **Duyệt quyền Claude Code**: khi Claude xin chạy lệnh/sửa file, notch tự mở thẻ.
+  ⌃⌥Y cho phép · ⌃⌥N từ chối · ⌃⌥A luôn cho phép (theo quy tắc Claude gợi ý).
+  Tắt Notchy thì hook trả về ngay và terminal hỏi như bình thường.
+
+## Dùng
+
+```bash
+scripts/build.sh      # build ra build/Notchy.app
+scripts/install.sh    # chép vào ~/Applications, thêm hook PermissionRequest vào ~/.claude/settings.json (có sao lưu)
+scripts/uninstall.sh  # gỡ hook và app
+```
+
+**Cảnh báo credits**: với tài khoản bật "dùng thêm" (usage credits), khi phiên 5 giờ hoặc tuần đạt 90% notch hiện ⚠ cam; khi chạm 100% hoặc credits tăng, hiện $ đỏ nhấp nháy, thú cưng cầm đồng xu, và notch tự mở tab Claude một lần (kèm âm báo). Tự kiểm tra mỗi 5 phút (2 phút khi đã quá 80%).
+
+**Giao diện**: 5 kiểu — Mặc định, Pixel, Cassette, Cực quang, Giấy. Bấm biểu tượng bảng màu ở góc phải notch để đổi.
+
+**Thú cưng**: mỗi giao diện một bạn — Mochi, Bit, Cú, Sứa, Hạc. Ngồi cạnh notch, mắt nhìn theo chuột, nhún theo nhạc, đeo tai nghe khi âm thanh ra AirPods/tai nghe, ngủ khi bạn rời máy, giơ dấu ! khi Claude Code hỏi. Kéo đi đâu cũng được, bấm để vuốt ve, bấm đôi để về chỗ cũ, bật/tắt trong tab Giao diện.
+
+Rê chuột lên notch để mở, rời chuột để thu lại. Nút ⏻ góc phải để thoát.
+Lần đầu mở tab Nhạc, macOS sẽ hỏi quyền Automation cho Spotify/Music.
+
+Một số phần của giao diện Pixel/Cassette phỏng theo [Roost](https://github.com/letoan1/notch-app) (MIT) — xem THIRD_PARTY_NOTICES.md.
