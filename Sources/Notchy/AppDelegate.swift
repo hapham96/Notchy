@@ -32,8 +32,12 @@ final class AppState: ObservableObject {
     /// The panel is sized for the tallest content; the black shape only grows as far as the current tab needs.
     let panelSize = CGSize(width: 660, height: 400)
 
-    func expandedSize(approvals: Int, accounts: Int, banner: Bool = false) -> CGSize {
-        if approvals > 0 { return CGSize(width: panelSize.width, height: 262) }
+    /// `options`: number of answers on the AskUserQuestion card showing, 0 for a plain approval.
+    func expandedSize(approvals: Int, options: Int = 0, accounts: Int, banner: Bool = false) -> CGSize {
+        if approvals > 0 {
+            let h = options > 0 ? min(panelSize.height, 165 + 40 * CGFloat(min(options, 9))) : 262
+            return CGSize(width: panelSize.width, height: max(262, h))
+        }
         switch tab {
         case .claude:
             let h = 252 + CGFloat(max(0, accounts - 1)) * 54 + (banner ? 34 : 0)
@@ -229,7 +233,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let f = panel.frame
         let n = state.notchSize
         if state.expanded {
-            let e = state.expandedSize(approvals: approvals.queue.count, accounts: limits.accounts.count, banner: limits.alert != nil)
+            let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil)
             let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
             if open.contains(p) {
                 collapseWork?.cancel(); collapseWork = nil
@@ -258,6 +262,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Claude approvals
 
+    private var lastAlerted: UUID?
+
     private func approvalsChanged() {
         pet.alert = !approvals.queue.isEmpty
         if approvals.queue.isEmpty {
@@ -266,12 +272,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if !panel.frame.insetBy(dx: -10, dy: -10).contains(NSEvent.mouseLocation) { setExpanded(false) }
         } else {
             setExpanded(true)
-            if !HotKeys.shared.isRegistered {
-                HotKeys.shared.register(1, keyCode: kVK_ANSI_Y) { [weak self] in self?.approvals.respond(.allow) }
-                HotKeys.shared.register(2, keyCode: kVK_ANSI_N) { [weak self] in self?.approvals.respond(.deny) }
+            // Re-register for the card in front: question cards get ⌃⌥1…9 to pick an answer.
+            HotKeys.shared.unregisterAll()
+            HotKeys.shared.register(1, keyCode: kVK_ANSI_Y) { [weak self] in self?.approvals.respond(.allow) }
+            HotKeys.shared.register(2, keyCode: kVK_ANSI_N) { [weak self] in self?.approvals.respond(.deny) }
+            if approvals.queue.first?.isQuestion == true {
+                let keys = [kVK_ANSI_1, kVK_ANSI_2, kVK_ANSI_3, kVK_ANSI_4, kVK_ANSI_5, kVK_ANSI_6, kVK_ANSI_7, kVK_ANSI_8, kVK_ANSI_9]
+                for (n, key) in keys.enumerated() {
+                    HotKeys.shared.register(UInt32(11 + n), keyCode: key) { [weak self] in self?.approvals.pick(n) }
+                }
+            } else {
                 HotKeys.shared.register(3, keyCode: kVK_ANSI_A) { [weak self] in self?.approvals.respond(.allowAlways) }
             }
-            NSSound(named: "Tink")?.play()
+            if approvals.queue.first?.id != lastAlerted {
+                lastAlerted = approvals.queue.first?.id
+                NSSound(named: "Tink")?.play()
+            }
         }
     }
 }

@@ -67,6 +67,21 @@ enum PreviewRenderer {
                                           cwd: "/Users/you/projects/demo", suggestions: [1]))
             panels.append(AnyView(panel(state: state, approvals: ap, music: music, usage: usage, limits: limits, system: system, theme: theme)))
 
+            for multi in [false, true] {
+                let qs = AppState(); qs.expanded = true; qs.notchSize = CGSize(width: 185, height: 32)
+                let qa = ApprovalCenter()
+                let opts: [[String: Any]] = [
+                    ["label": "SwiftUI", "description": "Giao diện khai báo, hợp với notch"],
+                    ["label": "AppKit", "description": "Kiểm soát cửa sổ chi tiết hơn"],
+                    ["label": "Cả hai", "description": "SwiftUI cho view, AppKit cho panel"],
+                ]
+                qa.setPreview(ApprovalRequest(fd: -1, toolName: "AskUserQuestion", toolInput: ["questions": [
+                    ["question": "Bạn muốn dựng giao diện bằng gì?", "header": "UI", "multiSelect": false, "options": opts],
+                    ["question": "Cần những tab nào?", "header": "Tabs", "multiSelect": true, "options": opts + [["label": "Hệ thống", "description": "CPU, RAM, pin"]]],
+                ]], cwd: "/Users/you/projects/demo", suggestions: []), questionIndex: multi ? 1 : 0, picked: multi ? [0, 2] : [])
+                panels.append(AnyView(panel(state: qs, approvals: qa, music: music, usage: usage, limits: limits, system: system, theme: theme)))
+            }
+
             let sheet = VStack(spacing: 18) { ForEach(0..<panels.count, id: \.self) { panels[$0] } }
                 .padding(24)
                 .background(LinearGradient(colors: [Color(white: 0.55), Color(white: 0.35)], startPoint: .top, endPoint: .bottom))

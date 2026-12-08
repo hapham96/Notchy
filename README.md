@@ -28,6 +28,16 @@ Lần đầu mở tab Nhạc, macOS sẽ hỏi quyền Automation cho Spotify/Mu
 
 Một số phần của giao diện Pixel/Cassette phỏng theo [Roost](https://github.com/letoan1/notch-app) (MIT) — xem THIRD_PARTY_NOTICES.md.
 
+## Mở lần đầu
+
+Notchy chưa được Apple notarize (build ad-hoc trên máy). Nếu bạn tải bản build sẵn hoặc chép `Notchy.app` từ máy khác, lần đầu mở macOS sẽ chặn:
+
+1. Mở `Notchy.app` một lần (sẽ bị chặn).
+2. Vào **System Settings › Privacy & Security**, kéo xuống, bấm **Open Anyway**.
+3. Mở lại `Notchy.app` và chọn **Open**.
+
+Tự build bằng `scripts/build.sh` trên chính máy mình thì thường không bị chặn. Mỗi lần build lại, chữ ký ad-hoc đổi nên macOS có thể hỏi lại quyền Automation (Spotify/Music).
+
 ## Giấy phép
 
 MIT, xem [LICENSE](LICENSE). Phần phỏng theo Roost giữ giấy phép MIT riêng trong THIRD_PARTY_NOTICES.md.

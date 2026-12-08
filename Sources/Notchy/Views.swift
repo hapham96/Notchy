@@ -43,7 +43,7 @@ struct RootView: View {
     var body: some View {
         let k = theme.skin
         let n = state.notchSize
-        let e = state.expandedSize(approvals: approvals.queue.count, accounts: limits.accounts.count, banner: limits.alert != nil)
+        let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil)
         let panel = state.panelSize
         let size = state.expanded ? e : CGSize(width: Self.collapsedWidth(notch: n, music: music.now, alert: limits.alert), height: n.height)
         let radius: CGFloat = k.id == .pixel ? (state.expanded ? 6 : 10) : (state.expanded ? 24 : 10)
@@ -197,7 +197,8 @@ struct ExpandedView: View {
                         TabButton(tab: tab, selected: state.tab == tab) { select(tab) }
                     }
                 } else {
-                    Label("Claude Code đang hỏi", systemImage: "hand.raised.fill")
+                    Label(approvals.queue.first?.isQuestion == true ? "Claude Code cần bạn chọn" : "Claude Code đang hỏi",
+                          systemImage: approvals.queue.first?.isQuestion == true ? "questionmark.bubble.fill" : "hand.raised.fill")
                         .font(k.font(11, .semibold))
                         .foregroundStyle(k.warn)
                 }
@@ -222,7 +223,7 @@ struct ExpandedView: View {
 
             Group {
                 if let req = approvals.queue.first {
-                    ApprovalCard(req: req)
+                    if req.isQuestion { QuestionCard(req: req) } else { ApprovalCard(req: req) }
                 } else {
                     switch state.tab {
                     case .music: MusicTab().frame(maxHeight: .infinity)
@@ -897,6 +898,103 @@ struct ApprovalCard: View {
                 ActionButton(title: "Cho phép", key: "⌃⌥Y", prominent: true) { approvals.respond(.allow) }
             }
         }
+    }
+}
+
+// MARK: - Question card (AskUserQuestion)
+
+struct QuestionCard: View {
+    let req: ApprovalRequest
+    @EnvironmentObject var approvals: ApprovalCenter
+    @Environment(\.skin) var k
+
+    var body: some View {
+        let qs = req.questions
+        let i = min(approvals.questionIndex, qs.count - 1)
+        let q = qs[i]
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                if !q.header.isEmpty {
+                    Text(q.header.uppercased()).font(.system(size: 9, weight: .heavy)).foregroundStyle(k.warn)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(k.warn.opacity(0.18)))
+                }
+                if qs.count > 1 {
+                    Text("Câu \(i + 1)/\(qs.count)").font(k.font(10, .semibold)).foregroundStyle(k.dim)
+                }
+                if q.multi { Text("chọn nhiều").font(k.font(10)).foregroundStyle(k.dim) }
+                Spacer()
+                Label(req.project, systemImage: "folder").font(k.font(11)).foregroundStyle(k.dim)
+            }
+            Text(q.text).font(k.font(13, .semibold)).foregroundStyle(k.fg)
+                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            VStack(spacing: 5) {
+                ForEach(Array(q.options.prefix(9).enumerated()), id: \.offset) { n, opt in
+                    OptionRow(number: n + 1, option: opt, multi: q.multi, selected: approvals.picked.contains(n)) {
+                        approvals.pick(n)
+                    }
+                }
+            }
+            Spacer(minLength: 0)
+            HStack(spacing: 8) {
+                ActionButton(title: "Từ chối", key: "⌃⌥N", prominent: false) { approvals.respond(.deny) }
+                ActionButton(title: "Trả lời ở terminal", key: nil, prominent: false, ghost: true) { approvals.respond(.pass) }
+                    .help("Để gõ câu trả lời khác")
+                Spacer()
+                if q.multi {
+                    ActionButton(title: "Gửi", key: "⌃⌥Y", prominent: true) { approvals.submitPicked() }
+                        .opacity(approvals.picked.isEmpty ? 0.4 : 1)
+                        .disabled(approvals.picked.isEmpty)
+                } else {
+                    Text("Bấm để chọn · ⌃⌥1–\(min(q.options.count, 9))").font(k.font(10)).foregroundStyle(k.dim)
+                }
+            }
+        }
+    }
+}
+
+struct OptionRow: View {
+    let number: Int
+    let option: ApprovalRequest.Question.Option
+    let multi: Bool
+    let selected: Bool
+    let action: () -> Void
+    @Environment(\.skin) var k
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                ZStack {
+                    if multi {
+                        RoundedRectangle(cornerRadius: 3).stroke(k.dim, lineWidth: 1).frame(width: 14, height: 14)
+                        if selected { Image(systemName: "checkmark").font(.system(size: 9, weight: .heavy)).foregroundStyle(k.accent) }
+                    } else {
+                        Text("\(number)").font(.system(size: 10, weight: .bold, design: .rounded)).foregroundStyle(k.fg)
+                            .frame(width: 18, height: 18)
+                            .background(Circle().fill(k.fg.opacity(0.12)))
+                    }
+                }
+                .frame(width: 20)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(option.label).font(k.font(12, .semibold)).foregroundStyle(k.fg).lineLimit(1)
+                    if !option.detail.isEmpty {
+                        Text(option.detail).font(k.font(10.5)).foregroundStyle(k.dim).lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+                Text("⌃⌥\(number)").font(.system(size: 9.5, weight: .medium)).foregroundStyle(k.dim).opacity(hover ? 1 : 0.5)
+            }
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: min(k.cardRadius, 10))
+                .fill(k.fg.opacity(selected ? 0.16 : hover ? 0.1 : 0.05)))
+            .overlay(RoundedRectangle(cornerRadius: min(k.cardRadius, 10)).stroke(selected ? k.accent : .clear, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+        .help(option.detail)
     }
 }
 

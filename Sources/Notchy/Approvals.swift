@@ -53,6 +53,29 @@ struct ApprovalRequest: Identifiable {
         }
     }
 
+    struct Question {
+        struct Option { let label: String; let detail: String }
+        let text: String
+        let header: String
+        let multi: Bool
+        let options: [Option]
+    }
+
+    /// AskUserQuestion payload: `questions: [{question, header, multiSelect, options: [{label, description}]}]`.
+    var questions: [Question] {
+        guard toolName == "AskUserQuestion", let qs = toolInput["questions"] as? [[String: Any]] else { return [] }
+        return qs.compactMap { q in
+            guard let text = q["question"] as? String else { return nil }
+            let opts = (q["options"] as? [[String: Any]] ?? []).compactMap { o -> Question.Option? in
+                guard let l = o["label"] as? String else { return nil }
+                return Question.Option(label: l, detail: o["description"] as? String ?? "")
+            }
+            return Question(text: text, header: q["header"] as? String ?? "", multi: q["multiSelect"] as? Bool ?? false, options: opts)
+        }
+    }
+
+    var isQuestion: Bool { !questions.isEmpty }
+
     var isRisky: Bool {
         guard toolName == "Bash", let c = toolInput["command"] as? String else { return false }
         let patterns = [
@@ -71,6 +94,11 @@ enum Decision {
 @MainActor
 final class ApprovalCenter: ObservableObject {
     @Published private(set) var queue: [ApprovalRequest] = []
+    /// Progress through the questions of the AskUserQuestion request at the front of the queue.
+    @Published private(set) var questionIndex = 0
+    @Published private(set) var picked: Set<Int> = []
+    private var answers: [String: String] = [:]
+    private var answering: UUID?
     var onQueueChange: (() -> Void)?
 
     private var watchers: [UUID: DispatchSourceRead] = [:]
@@ -129,6 +157,7 @@ final class ApprovalCenter: ObservableObject {
 
     private func add(_ req: ApprovalRequest) {
         queue.append(req)
+        syncQuestion()
         // Hook process gone (Claude interrupted, or answered elsewhere) → drop the card.
         let src = DispatchSource.makeReadSource(fileDescriptor: req.fd, queue: .main)
         src.setEventHandler { [weak self] in
@@ -143,16 +172,75 @@ final class ApprovalCenter: ObservableObject {
         onQueueChange?()
     }
 
-    func setPreview(_ r: ApprovalRequest) { queue = [r] }
+    func setPreview(_ r: ApprovalRequest, questionIndex: Int = 0, picked: Set<Int> = []) {
+        queue = [r]; answering = r.id; self.questionIndex = questionIndex; self.picked = picked
+    }
+
+    // MARK: AskUserQuestion
+
+    var currentOptionCount: Int {
+        guard let qs = queue.first?.questions, !qs.isEmpty else { return 0 }
+        return qs[min(questionIndex, qs.count - 1)].options.count
+    }
+
+    private func syncQuestion() {
+        guard answering != queue.first?.id else { return }
+        answering = queue.first?.id
+        questionIndex = 0; picked = []; answers = [:]
+    }
+
+    /// Choose option `i` of the current question: single-select moves on at once, multi-select toggles.
+    func pick(_ i: Int) {
+        syncQuestion()
+        guard let req = queue.first, questionIndex < req.questions.count else { return }
+        let q = req.questions[questionIndex]
+        guard q.options.indices.contains(i) else { return }
+        if q.multi {
+            if picked.contains(i) { picked.remove(i) } else { picked.insert(i) }
+        } else {
+            answers[q.text] = q.options[i].label
+            nextQuestion(req)
+        }
+    }
+
+    /// Confirm the ticked options of a multi-select question.
+    func submitPicked() {
+        syncQuestion()
+        guard let req = queue.first, questionIndex < req.questions.count, !picked.isEmpty else { return }
+        let q = req.questions[questionIndex]
+        answers[q.text] = picked.sorted().map { q.options[$0].label }.joined(separator: ", ")
+        nextQuestion(req)
+    }
+
+    private func nextQuestion(_ req: ApprovalRequest) {
+        picked = []
+        if questionIndex + 1 < req.questions.count {
+            questionIndex += 1
+        } else {
+            var input = req.toolInput
+            input["answers"] = answers
+            send(req, ["behavior": "allow", "updatedInput": input])
+        }
+    }
+
+    private func send(_ req: ApprovalRequest, _ decision: [String: Any]) {
+        let out: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": decision]]
+        finish(req.id, write: try? JSONSerialization.data(withJSONObject: out))
+    }
 
     func respond(_ decision: Decision) {
         guard let req = queue.first else { return }
         var d: [String: Any]
         switch decision {
         case .allow:
+            if req.isQuestion { submitPicked(); return }
             d = ["behavior": "allow"]
+            // Interactive tools need their input echoed back, or Claude Code treats it as empty.
+            if req.toolName == "ExitPlanMode" { d["updatedInput"] = req.toolInput }
         case .allowAlways:
+            if req.isQuestion { return }
             d = ["behavior": "allow"]
+            if req.toolName == "ExitPlanMode" { d["updatedInput"] = req.toolInput }
             if !req.suggestions.isEmpty { d["updatedPermissions"] = req.suggestions }
         case .deny:
             d = ["behavior": "deny", "message": "Người dùng đã từ chối trên Notchy."]
@@ -160,8 +248,7 @@ final class ApprovalCenter: ObservableObject {
             finish(req.id, write: nil)
             return
         }
-        let out: [String: Any] = ["hookSpecificOutput": ["hookEventName": "PermissionRequest", "decision": d]]
-        finish(req.id, write: try? JSONSerialization.data(withJSONObject: out))
+        send(req, d)
     }
 
     private func finish(_ id: UUID, write data: Data?) {
@@ -171,6 +258,7 @@ final class ApprovalCenter: ObservableObject {
         timers.removeValue(forKey: id)?.invalidate()
         if let data { UnixSocket.writeAll(req.fd, data) }
         close(req.fd)
+        syncQuestion()
         onQueueChange?()
     }
 }
