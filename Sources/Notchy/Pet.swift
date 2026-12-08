@@ -16,6 +16,12 @@ final class PetModel: ObservableObject {
     @Published var dragging = false
     @Published var alert = false
     @Published var credit = false      // usage credits are being charged
+    /// What Antigravity / Claude Code is doing now (read from their transcripts).
+    @Published var agent = AgentSnapshot() {
+        didSet { if agent.busy { lastActivity = Date(); if asleep { asleep = false } } }
+    }
+    @Published private(set) var doneUntil = Date.distantPast
+    @Published private(set) var doneKind: AgentKind?
 
     var onEnabledChange: (() -> Void)?
     private var lastActivity = Date()
@@ -31,6 +37,16 @@ final class PetModel: ObservableObject {
     }
 
     func isHappy(at d: Date) -> Bool { d < happyUntil }
+    func isDone(at d: Date) -> Bool { d < doneUntil }
+
+    /// An agent finished its turn: wake up, jump for joy and hold up a check mark for a while.
+    func agentFinished(_ kind: AgentKind) {
+        lastActivity = Date()
+        asleep = false
+        doneKind = kind
+        doneUntil = Date().addingTimeInterval(8)
+        happyUntil = Date().addingTimeInterval(2.4)
+    }
 
     func pointerMoved(_ p: CGPoint, petCenter c: CGPoint) {
         lastActivity = Date()
@@ -50,7 +66,7 @@ final class PetModel: ObservableObject {
 
     private func tick() {
         ticks += 1
-        if !asleep, !dragging, Date().timeIntervalSince(lastActivity) > 120 { asleep = true }
+        if !asleep, !dragging, !agent.busy, Date().timeIntervalSince(lastActivity) > 120 { asleep = true }
         if ticks % 3 == 0 {
             let h = Self.headphonesConnected()
             if h != headphones { headphones = h }
@@ -136,7 +152,8 @@ struct PetView: View {
             let t = ctx.date.timeIntervalSinceReferenceDate
             PetStage(kind: k.id, skin: k, t: t, look: pet.look, asleep: pet.asleep,
                      playing: music.now?.isPlaying == true, headphones: pet.headphones,
-                     happy: pet.isHappy(at: ctx.date), alert: pet.alert, dragging: pet.dragging, credit: pet.credit)
+                     happy: pet.isHappy(at: ctx.date), alert: pet.alert, dragging: pet.dragging, credit: pet.credit,
+                     agent: pet.agent, done: pet.isDone(at: ctx.date) ? pet.doneKind : nil)
         }
         .frame(width: PetStage.box.width, height: PetStage.box.height)
     }
@@ -156,11 +173,16 @@ struct PetStage: View {
     let alert: Bool
     let dragging: Bool
     var credit = false
+    var agent = AgentSnapshot()
+    var done: AgentKind? = nil         // a turn just finished: show the check mark
+
+    var working: Bool { agent.busy && !agent.waiting && !asleep && !dragging }
 
     var body: some View {
-        let dancing = playing && !asleep && !dragging
+        let dancing = playing && !asleep && !dragging && !working
         let beat = dancing ? abs(sin(t * .pi * 2)) : 0                 // ~120 bpm bounce
         let hop = happy ? abs(sin(t * .pi * 5)) * 7 : 0
+        let typing = working ? abs(sin(t * .pi * 4)) * 1.6 : 0          // quick little nods while typing
         let blink = !asleep && t.truncatingRemainder(dividingBy: 4.3) < 0.13
 
         ZStack(alignment: .bottom) {
@@ -179,8 +201,15 @@ struct PetStage: View {
                     }
                 }
                 .scaleEffect(x: kind == .pixel ? 1 : 1 + beat * 0.06, y: kind == .pixel ? 1 : 1 - beat * 0.07, anchor: .bottom)
-                .offset(y: kind == .pixel ? -(hop / 3).rounded() * 3 - 4 : -beat * 5 - hop - 4)
+                .offset(y: kind == .pixel ? -(hop / 3).rounded() * 3 - (typing > 0.8 ? 1 : 0) - 4 : -beat * 5 - hop - typing - 4)
                 .rotationEffect(.degrees(dragging ? sin(t * 7) * 10 : 0), anchor: .top)
+
+            if agent.busy && !asleep && !dragging {
+                Laptop(color: agentColor(agent.kind), t: t, waiting: agent.waiting)
+                    .frame(width: 30, height: 19)
+                    .offset(y: -1)
+                    .transition(.scale.combined(with: .opacity))
+            }
         }
         .frame(width: Self.box.width, height: Self.box.height, alignment: .bottom)
         .overlay(alignment: .topTrailing) { badge.padding(.top, 4).padding(.trailing, 6) }
@@ -198,6 +227,10 @@ struct PetStage: View {
     @ViewBuilder var badge: some View {
         if alert {
             alertBadge
+        } else if let done {
+            doneBadge(done)
+        } else if agent.busy && !asleep && !dragging {
+            toolBadge
         } else if credit {
             Text("$").font(.system(size: 12, weight: .black, design: .rounded)).foregroundStyle(Color(red: 0.45, green: 0.3, blue: 0))
                 .frame(width: 19, height: 19)
@@ -220,6 +253,40 @@ struct PetStage: View {
                 .frame(width: 20, height: 20)
                 .background(Circle().fill(Color.orange))
                 .scaleEffect(1 + 0.12 * abs(sin(t * 6)))
+    }
+
+    func agentColor(_ k: AgentKind?) -> Color {
+        k == .claude ? Color(red: 0.85, green: 0.47, blue: 0.34) : Color(red: 0.30, green: 0.55, blue: 1.0)
+    }
+
+    /// Green check that pops in, with the agent's colour as a ring.
+    func doneBadge(_ k: AgentKind) -> some View {
+        Image(systemName: "checkmark").font(.system(size: 11, weight: .black)).foregroundStyle(.white)
+            .frame(width: 20, height: 20)
+            .background(Circle().fill(Color(red: 0.18, green: 0.75, blue: 0.40)))
+            .overlay(Circle().stroke(agentColor(k), lineWidth: 1.5))
+            .scaleEffect(1 + 0.15 * abs(sin(t * 4)))
+    }
+
+    /// The tool being used right now; dots while the model is thinking.
+    var toolBadge: some View {
+        let c = agentColor(agent.kind)
+        return ZStack {
+            Circle().fill(Color.black.opacity(0.75))
+            Circle().stroke(c, lineWidth: 1.5)
+            if agent.tool == "ellipsis" {
+                HStack(spacing: 2) {
+                    ForEach(0..<3, id: \.self) { i in
+                        Circle().fill(Color.white).frame(width: 3, height: 3)
+                            .offset(y: -2 * max(0, sin(t * 6 - Double(i) * 0.9)))
+                    }
+                }
+            } else {
+                Image(systemName: agent.tool ?? "gearshape").font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                    .rotationEffect(.degrees(agent.tool == "hourglass" ? sin(t * 2) * 25 : 0))
+            }
+        }
+        .frame(width: 20, height: 20)
     }
 
     var heartBadge: some View {
@@ -687,6 +754,31 @@ extension SkinID {
         case .cassette: return "cú mê radio"
         case .aurora: return "sứa phát sáng"
         case .paper: return "hạc giấy origami"
+        }
+    }
+}
+
+// MARK: - Laptop (shown while an agent works)
+
+/// A tiny laptop seen from behind: lid with a glowing logo in the agent's colour, keyboard base below.
+struct Laptop: View {
+    let color: Color
+    let t: Double
+    var waiting = false
+
+    var body: some View {
+        let glow = waiting ? 0.35 : 0.55 + 0.35 * abs(sin(t * 3))
+        VStack(spacing: 0) {
+            ZStack {
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous)
+                    .fill(LinearGradient(colors: [Color(white: 0.78), Color(white: 0.58)], startPoint: .top, endPoint: .bottom))
+                RoundedRectangle(cornerRadius: 2.5, style: .continuous).stroke(Color.black.opacity(0.35), lineWidth: 0.6)
+                Circle().fill(color.opacity(glow)).frame(width: 5, height: 5)
+                    .shadow(color: color.opacity(glow), radius: 2.5)
+            }
+            .frame(width: 24, height: 15)
+            Capsule().fill(Color(white: 0.45)).frame(width: 30, height: 3)
+                .overlay(Capsule().stroke(Color.black.opacity(0.3), lineWidth: 0.5))
         }
     }
 }

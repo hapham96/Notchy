@@ -21,6 +21,8 @@ scripts/uninstall.sh  # gỡ hook và app
 
 **Giao diện**: 5 kiểu — Mặc định, Pixel, Cassette, Cực quang, Giấy. Bấm biểu tượng bảng màu ở góc phải notch để đổi.
 
+**Thú cưng làm việc cùng agent**: khi Antigravity hoặc Claude Code đang chạy, thú cưng ngồi gõ laptop (logo xanh = Antigravity, cam = Claude), góc trên hiện tool đang dùng (terminal, đọc file, sửa file, web, MCP…) hoặc "…" khi đang nghĩ, ⌛ khi Antigravity chờ tác vụ nền. Xong lượt thì nhảy mừng kèm dấu ✓ xanh; lượt dài từ 45 giây trở lên có thêm âm báo. Chỉ đọc transcript trên máy (`~/.gemini/antigravity/brain`, `~/.claude/projects`), không gọi mạng. Xem nhanh trạng thái: `Notchy.app/Contents/MacOS/Notchy agents`.
+
 **Thú cưng**: mỗi giao diện một bạn — Mochi, Bit, Cú, Sứa, Hạc. Ngồi cạnh notch, mắt nhìn theo chuột, nhún theo nhạc, đeo tai nghe khi âm thanh ra AirPods/tai nghe, ngủ khi bạn rời máy, giơ dấu ! khi Claude Code hỏi. Kéo đi đâu cũng được, bấm để vuốt ve, bấm đôi để về chỗ cũ, bật/tắt trong tab Giao diện.
 
 Rê chuột lên notch để mở, rời chuột để thu lại. Nút ⏻ góc phải để thoát.

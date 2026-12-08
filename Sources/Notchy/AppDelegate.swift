@@ -66,6 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let system = SystemService()
     let approvals = ApprovalCenter()
     let pet = PetModel()
+    let agents = AgentActivity()
+    private var agentSub: AnyCancellable?
 
     private var panel: NotchPanel!
     private var petPanel: NotchPanel?
@@ -123,6 +125,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             Task { @MainActor in self?.creditAlertChanged(a) }
         }
         limits.startPolling()
+
+        // Pet works along with Antigravity / Claude Code and cheers when a turn is done.
+        agentSub = agents.$snapshot.receive(on: DispatchQueue.main).sink { [weak self] snap in
+            Task { @MainActor in self?.pet.agent = snap }
+        }
+        agents.onFinish = { [weak self] kind, seconds in
+            guard let self else { return }
+            self.pet.agentFinished(kind)
+            // A chime only for longer turns, when you have probably looked away.
+            if seconds >= 45 { NSSound(named: "Glass")?.play() }
+        }
+        agents.start()
     }
 
     // MARK: - Credit warnings

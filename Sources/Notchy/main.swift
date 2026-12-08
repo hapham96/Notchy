@@ -8,6 +8,11 @@ if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "hook" {
     HookClient.run()
 }
 
+if CommandLine.arguments.count > 1, CommandLine.arguments[1] == "agents" {
+    AgentScanner.debugPrint()   // Debug: what the pet thinks each agent is doing
+    exit(0)
+}
+
 if CommandLine.arguments.count > 2, CommandLine.arguments[1] == "preview" {
     MainActor.assumeIsolated { PreviewRenderer.run(dir: CommandLine.arguments[2]) }
     exit(0)
