@@ -102,6 +102,11 @@ enum PreviewRenderer {
             ("Ngủ", true, false, false, false, 0.5),
             ("Claude hỏi", false, false, false, true, 0.5),
         ]
+        let agentStates: [(String, AgentSnapshot, AgentKind?)] = [
+            ("Đang làm", AgentSnapshot(busy: true, kind: .antigravity, tool: "terminal"), nil),
+            ("Đang nghĩ", AgentSnapshot(busy: true, kind: .claude, tool: "ellipsis"), nil),
+            ("Xong", AgentSnapshot(), .antigravity),
+        ]
         let sheet = VStack(alignment: .leading, spacing: 10) {
             ForEach(SkinID.allCases) { id in
                 let k = Skin.of(id)
@@ -112,6 +117,16 @@ enum PreviewRenderer {
                         VStack(spacing: 2) {
                             PetStage(kind: id, skin: k, t: st.5, look: CGVector(dx: 0.6, dy: 0.4), asleep: st.1, playing: st.2,
                                      headphones: st.3, happy: false, alert: st.4, dragging: false)
+                                .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.2)))
+                            Text(st.0).font(.system(size: 9)).foregroundStyle(.white.opacity(0.6))
+                        }
+                    }
+                    ForEach(0..<agentStates.count, id: \.self) { i in
+                        let st = agentStates[i]
+                        VStack(spacing: 2) {
+                            PetStage(kind: id, skin: k, t: 0.3, look: CGVector(dx: 0, dy: 0.5), asleep: false, playing: false,
+                                     headphones: false, happy: st.2 != nil, alert: false, dragging: false,
+                                     agent: st.1, done: st.2)
                                 .background(RoundedRectangle(cornerRadius: 10).fill(Color(white: 0.2)))
                             Text(st.0).font(.system(size: 9)).foregroundStyle(.white.opacity(0.6))
                         }
