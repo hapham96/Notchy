@@ -27,3 +27,7 @@ Rê chuột lên notch để mở, rời chuột để thu lại. Nút ⏻ góc 
 Lần đầu mở tab Nhạc, macOS sẽ hỏi quyền Automation cho Spotify/Music.
 
 Một số phần của giao diện Pixel/Cassette phỏng theo [Roost](https://github.com/letoan1/notch-app) (MIT) — xem THIRD_PARTY_NOTICES.md.
+
+## Giấy phép
+
+MIT, xem [LICENSE](LICENSE). Phần phỏng theo Roost giữ giấy phép MIT riêng trong THIRD_PARTY_NOTICES.md.
