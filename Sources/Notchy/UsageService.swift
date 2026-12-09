@@ -161,8 +161,16 @@ final class UsageService: ObservableObject {
             let o = usage["output_tokens"] as? Int ?? 0
             let cw = usage["cache_creation_input_tokens"] as? Int ?? 0
             let cr = usage["cache_read_input_tokens"] as? Int ?? 0
-            let (pin, pout) = price(model)
-            let cost = (Double(i) * pin + Double(o) * pout + Double(cw) * pin * 1.25 + Double(cr) * pin * 0.1) / 1_000_000
+            // Cache writes: 5-minute TTL bills 1.25x input, 1-hour TTL bills 2x.
+            // Claude Code mostly writes 1h cache, so the split matters.
+            let cc = usage["cache_creation"] as? [String: Any]
+            let cw1h = min(cc?["ephemeral_1h_input_tokens"] as? Int ?? 0, cw)
+            let cw5m = cw - cw1h
+            let p = price(model)
+            let speed = (usage["speed"] as? String) == "fast" ? 2.0 : 1.0
+            let cost = speed * (Double(i) * p.input + Double(o) * p.output
+                                + Double(cw5m) * p.input * 1.25 + Double(cw1h) * p.input * 2
+                                + Double(cr) * p.cacheRead) / 1_000_000
             let cwd = obj["cwd"] as? String ?? ""
             out[key] = UsageEntry(date: date, model: model, project: (cwd as NSString).lastPathComponent,
                                   input: i, output: o, cacheWrite: cw, cacheRead: cr, cost: cost)
@@ -170,19 +178,27 @@ final class UsageService: ObservableObject {
         return out
     }
 
-    /// USD per million tokens (input, output). Estimates.
-    nonisolated static func price(_ model: String) -> (Double, Double) {
+    /// USD per million tokens: input, output, cache read. Public API list prices.
+    nonisolated static func price(_ model: String) -> (input: Double, output: Double, cacheRead: Double) {
         let m = model.lowercased()
+        func std(_ i: Double, _ o: Double) -> (Double, Double, Double) { (i, o, i * 0.1) }
         if m.contains("opus") {
-            if m.contains("claude-3") || m.contains("opus-4-1") || m.contains("opus-4-2025") { return (15, 75) }
-            return (5, 25)
+            if m.contains("opus-5-5") { return (4, 20, 0.20) }
+            if m.contains("claude-3") || m.contains("opus-4-1") || m.contains("opus-4-2025") { return std(15, 75) }
+            return std(5, 25)   // Opus 5, 4.8, 4.7, 4.6, 4.5
+        }
+        if m.contains("fable") || m.contains("mythos") {
+            if m.contains("5-2") { return (8, 40, 0.20) }
+            return std(10, 50)  // 5, 5.1
         }
         if m.contains("haiku") {
-            if m.contains("3-5-haiku") || m.contains("haiku-3-5") { return (0.8, 4) }
-            if m.contains("3-haiku") { return (0.25, 1.25) }
-            return (1, 5)
+            if m.contains("haiku-5-5") { return std(0.1, 0.5) }
+            if m.contains("3-5-haiku") || m.contains("haiku-3-5") { return std(0.8, 4) }
+            if m.contains("3-haiku") { return std(0.25, 1.25) }
+            return std(1, 5)
         }
-        if m.contains("fable") { return (5, 25) }
-        return (3, 15)  // sonnet & unknown
+        if m.contains("sonnet-5-5") { return (2, 10, 0.10) }
+        if m.contains("sonnet-5") { return std(2, 10) }
+        return std(3, 15)  // sonnet 4.x & unknown
     }
 }

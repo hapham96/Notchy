@@ -4,8 +4,8 @@ import Combine
 import SwiftUI
 
 enum Tab: String, CaseIterable {
-    case music, claude, system, looks
-    static let main: [Tab] = [.music, .claude, .system]
+    case claude, music, system, looks
+    static let main: [Tab] = [.claude, .music, .system]
     var title: String {
         switch self {
         case .music: return "Nhạc"
@@ -27,7 +27,7 @@ enum Tab: String, CaseIterable {
 @MainActor
 final class AppState: ObservableObject {
     @Published var expanded = false
-    @Published var tab: Tab = .music
+    @Published var tab: Tab = .claude
     @Published var notchSize = CGSize(width: 200, height: 32)
     /// The panel is sized for the tallest content; the black shape only grows as far as the current tab needs.
     let panelSize = CGSize(width: 660, height: 400)
