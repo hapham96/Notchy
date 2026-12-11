@@ -35,17 +35,18 @@ struct RootView: View {
     @EnvironmentObject var theme: ThemeStore
     @EnvironmentObject var approvals: ApprovalCenter
     @EnvironmentObject var limits: PlanLimitsService
+    @EnvironmentObject var jira: JiraService
 
-    static func collapsedWidth(notch: CGSize, music: NowPlaying?, alert: CreditAlert? = nil) -> CGFloat {
-        notch.width + (music?.isPlaying == true || alert != nil ? 2 * (notch.height + 6) : 0)
+    static func collapsedWidth(notch: CGSize, music: NowPlaying?, alert: CreditAlert? = nil, jira: Bool = false) -> CGFloat {
+        notch.width + (music?.isPlaying == true || alert != nil || jira ? 2 * (notch.height + 6) : 0)
     }
 
     var body: some View {
         let k = theme.skin
         let n = state.notchSize
-        let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil)
+        let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil, jiraBanner: jira.tokenAlert != nil)
         let panel = state.panelSize
-        let size = state.expanded ? e : CGSize(width: Self.collapsedWidth(notch: n, music: music.now, alert: limits.alert), height: n.height)
+        let size = state.expanded ? e : CGSize(width: Self.collapsedWidth(notch: n, music: music.now, alert: limits.alert, jira: !jira.unread.isEmpty || jira.tokenAlert != nil), height: n.height)
         let radius: CGFloat = k.id == .pixel ? (state.expanded ? 6 : 10) : (state.expanded ? 24 : 10)
         let shape = NotchShape(topRadius: state.expanded ? 12 : 6, bottomRadius: radius)
 
@@ -92,6 +93,7 @@ struct CollapsedView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var music: MusicService
     @EnvironmentObject var limits: PlanLimitsService
+    @EnvironmentObject var jira: JiraService
     @Environment(\.skin) var k
 
     var body: some View {
@@ -106,6 +108,27 @@ struct CollapsedView: View {
                 }
                 Spacer()
                 CreditWing(alert: alert).padding(.trailing, 11)
+            } else if let t = jira.tokenAlert {
+                if music.now?.isPlaying == true {
+                    Artwork(image: music.artwork, size: h - 10, radius: k.id == .pixel ? 0 : 5).padding(.leading, 10)
+                } else {
+                    Text(t.level == .expired ? "Jira" : "\(max(0, t.daysLeft ?? 0))n")
+                        .font(.system(size: 10, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(t.level == .expired ? Color.red : Color.orange).padding(.leading, 10)
+                }
+                Spacer()
+                TokenWing(alert: t).padding(.trailing, 11)
+            } else if !jira.unread.isEmpty {
+                if music.now?.isPlaying == true {
+                    Artwork(image: music.artwork, size: h - 10, radius: k.id == .pixel ? 0 : 5).padding(.leading, 10)
+                } else {
+                    Text("\(jira.unread.count)").font(.system(size: 11, weight: .bold, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(Color.blue).padding(.leading, 14)
+                }
+                Spacer()
+                Image(systemName: "at.circle.fill").font(.system(size: 14, weight: .bold)).foregroundStyle(Color.blue)
+                    .padding(.trailing, 11)
+                    .help("\(jira.unread.count) mention mới trên Jira")
             } else if music.now?.isPlaying == true {
                 Artwork(image: music.artwork, size: h - 10, radius: k.id == .pixel ? 0 : 5)
                     .padding(.leading, 10)
@@ -126,6 +149,21 @@ struct CreditWing: View {
             Image(systemName: alert.level == .charging ? "dollarsign.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 13, weight: .bold))
                 .foregroundStyle(alert.level == .charging ? Color.red : Color.orange)
+                .opacity(pulse)
+        }
+        .help(alert.message)
+    }
+}
+
+/// Right wing of the closed notch while the Jira API token is expired or about to expire.
+struct TokenWing: View {
+    let alert: JiraTokenAlert
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 15, paused: alert.level != .expired)) { ctx in
+            let pulse = alert.level == .expired ? 0.75 + 0.25 * sin(ctx.date.timeIntervalSinceReferenceDate * 4) : 1
+            Image(systemName: "key.fill")
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(alert.level == .expired ? Color.red : Color.orange)
                 .opacity(pulse)
         }
         .help(alert.message)
@@ -187,6 +225,7 @@ struct Artwork: View {
 struct ExpandedView: View {
     @EnvironmentObject var state: AppState
     @EnvironmentObject var approvals: ApprovalCenter
+    @EnvironmentObject var jira: JiraService
     @Environment(\.skin) var k
 
     var body: some View {
@@ -194,7 +233,7 @@ struct ExpandedView: View {
             HStack(spacing: 4) {
                 if approvals.queue.isEmpty {
                     ForEach(Tab.main, id: \.self) { tab in
-                        TabButton(tab: tab, selected: state.tab == tab) { select(tab) }
+                        TabButton(tab: tab, selected: state.tab == tab, badge: tab == .jira ? jira.unread.count : 0) { select(tab) }
                     }
                 } else {
                     Label(approvals.queue.first?.isQuestion == true ? "Claude Code cần bạn chọn" : "Claude Code đang hỏi",
@@ -228,6 +267,7 @@ struct ExpandedView: View {
                     switch state.tab {
                     case .music: MusicTab().frame(maxHeight: .infinity)
                     case .claude: ClaudeTab()
+                    case .jira: JiraTab()
                     case .system: SystemTab()
                     case .looks: LooksTab().frame(maxHeight: .infinity)
                     }
@@ -247,6 +287,7 @@ struct TabButton: View {
     let tab: Tab
     let selected: Bool
     var showsTitle = true
+    var badge = 0
     let action: () -> Void
     @Environment(\.skin) var k
     @State private var hover = false
@@ -256,6 +297,11 @@ struct TabButton: View {
             HStack(spacing: 4) {
                 SkinIcon(symbol: tab.icon, size: 10)
                 if selected && showsTitle { Text(tab.title).font(k.font(11, .semibold)) }
+                if badge > 0 {
+                    Text("\(badge)").font(.system(size: 8.5, weight: .heavy)).foregroundStyle(.white)
+                        .padding(.horizontal, 4).frame(minWidth: 13, minHeight: 13)
+                        .background(Capsule().fill(Color.blue))
+                }
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(SkinButtonBackground(selected: selected, hover: hover))

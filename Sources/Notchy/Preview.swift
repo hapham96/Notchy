@@ -45,6 +45,25 @@ enum PreviewRenderer {
         var before = l; before[0].extraUsed = 7.63
         limits.setPreview(l.enumerated().map { i, a in var a = a; if i == 0 { a.session?.usedPercent = 100 }; return a }, previous: before)
         let system = SystemService()
+        let jira = JiraService()
+        let day: (Int) -> Date = { cal.date(byAdding: .day, value: $0, to: cal.startOfDay(for: now))! }
+        jira.setPreview(
+            config: JiraConfig(site: "congty.atlassian.net", email: "ban@congty.com"),
+            sprint: JiraSprint(name: "RS2 Sprint S85", goal: "v2.14 release", start: day(-9), end: day(4),
+                               total: 42, todo: 11, inProgress: 14, done: 17, mine: [
+                                JiraIssue(key: "RS2-1874", summary: "Sync lỗi khi đổi múi giờ trên iPad", status: "In Progress", category: "indeterminate", due: day(-1)),
+                                JiraIssue(key: "RS2-1902", summary: "Thêm bản dịch tiếng Pháp cho màn hình Settings", status: "In Review", category: "indeterminate", due: day(1)),
+                                JiraIssue(key: "RS2-1911", summary: "Kiểm thử luồng thanh toán mới", status: "In Progress", category: "indeterminate", due: day(3)),
+                                JiraIssue(key: "RS2-1920", summary: "Viết test case cho báo cáo", status: "To Do", category: "new", due: nil),
+                                JiraIssue(key: "RS2-1850", summary: "Fix crash", status: "Done", category: "done", due: nil),
+                               ]),
+            mentions: [
+                JiraMention(id: "1", issueKey: "RS2-1902", issueSummary: "Bản dịch tiếng Pháp", author: "Minh Tran",
+                            text: "@Ha Pham nhờ chị review lại key settings.title nhé", created: now.addingTimeInterval(-600)),
+                JiraMention(id: "2", issueKey: "RS2-1874", issueSummary: "Sync lỗi", author: "Lan Nguyen",
+                            text: "@Ha Pham bản build 2.14.3 đã fix, test lại giúp em", created: now.addingTimeInterval(-3 * 3600)),
+            ], unread: ["1"])
+        jira.setPreviewTokenAlert(JiraTokenAlert(level: .expiring, expires: day(2)))
 
         renderPets(dir: dir)
 
@@ -52,20 +71,20 @@ enum PreviewRenderer {
             let theme = ThemeStore()
             theme.id = id
             var panels: [AnyView] = []
-            for tab in [Tab.music, .claude, .system, .looks] {
+            for tab in [Tab.music, .claude, .jira, .system, .looks] {
                 let state = AppState()
                 state.expanded = true
                 state.notchSize = CGSize(width: 185, height: 32)
                 state.tab = tab
                 panels.append(AnyView(panel(state: state, approvals: ApprovalCenter(), music: music, usage: usage,
-                                            limits: limits, system: system, theme: theme)))
+                                            limits: limits, system: system, theme: theme, jira: jira)))
             }
             let state = AppState(); state.expanded = true; state.notchSize = CGSize(width: 185, height: 32)
             let ap = ApprovalCenter()
             ap.setPreview(ApprovalRequest(fd: -1, toolName: "Bash",
                                           toolInput: ["command": "rm -rf build && npm run dev", "description": "Clean and start dev server"],
                                           cwd: "/Users/you/projects/demo", suggestions: [1]))
-            panels.append(AnyView(panel(state: state, approvals: ap, music: music, usage: usage, limits: limits, system: system, theme: theme)))
+            panels.append(AnyView(panel(state: state, approvals: ap, music: music, usage: usage, limits: limits, system: system, theme: theme, jira: jira)))
 
             for multi in [false, true] {
                 let qs = AppState(); qs.expanded = true; qs.notchSize = CGSize(width: 185, height: 32)
@@ -79,7 +98,7 @@ enum PreviewRenderer {
                     ["question": "Bạn muốn dựng giao diện bằng gì?", "header": "UI", "multiSelect": false, "options": opts],
                     ["question": "Cần những tab nào?", "header": "Tabs", "multiSelect": true, "options": opts + [["label": "Hệ thống", "description": "CPU, RAM, pin"]]],
                 ]], cwd: "/Users/you/projects/demo", suggestions: []), questionIndex: multi ? 1 : 0, picked: multi ? [0, 2] : [])
-                panels.append(AnyView(panel(state: qs, approvals: qa, music: music, usage: usage, limits: limits, system: system, theme: theme)))
+                panels.append(AnyView(panel(state: qs, approvals: qa, music: music, usage: usage, limits: limits, system: system, theme: theme, jira: jira)))
             }
 
             let sheet = VStack(spacing: 18) { ForEach(0..<panels.count, id: \.self) { panels[$0] } }
@@ -145,11 +164,11 @@ enum PreviewRenderer {
     }
 
     static func panel(state: AppState, approvals: ApprovalCenter, music: MusicService, usage: UsageService,
-                      limits: PlanLimitsService, system: SystemService, theme: ThemeStore) -> some View {
+                      limits: PlanLimitsService, system: SystemService, theme: ThemeStore, jira: JiraService) -> some View {
         RootView()
             .environmentObject(state).environmentObject(music).environmentObject(usage)
             .environmentObject(limits).environmentObject(system).environmentObject(approvals).environmentObject(theme)
-            .environmentObject(PetModel())
+            .environmentObject(PetModel()).environmentObject(jira)
     }
 
     static func sampleArt() -> NSImage {
