@@ -4,12 +4,13 @@ import Combine
 import SwiftUI
 
 enum Tab: String, CaseIterable {
-    case claude, music, system, looks
-    static let main: [Tab] = [.claude, .music, .system]
+    case claude, jira, music, system, looks
+    static let main: [Tab] = [.claude, .jira, .music, .system]
     var title: String {
         switch self {
         case .music: return "Nhạc"
         case .claude: return "Claude"
+        case .jira: return "Jira"
         case .system: return "Hệ thống"
         case .looks: return "Giao diện"
         }
@@ -18,6 +19,7 @@ enum Tab: String, CaseIterable {
         switch self {
         case .music: return "music.note"
         case .claude: return "sparkles"
+        case .jira: return "checklist"
         case .system: return "cpu"
         case .looks: return "paintpalette"
         }
@@ -33,7 +35,7 @@ final class AppState: ObservableObject {
     let panelSize = CGSize(width: 660, height: 400)
 
     /// `options`: number of answers on the AskUserQuestion card showing, 0 for a plain approval.
-    func expandedSize(approvals: Int, options: Int = 0, accounts: Int, banner: Bool = false) -> CGSize {
+    func expandedSize(approvals: Int, options: Int = 0, accounts: Int, banner: Bool = false, jiraBanner: Bool = false) -> CGSize {
         if approvals > 0 {
             let h = options > 0 ? min(panelSize.height, 165 + 40 * CGFloat(min(options, 9))) : 262
             return CGSize(width: panelSize.width, height: max(262, h))
@@ -42,6 +44,7 @@ final class AppState: ObservableObject {
         case .claude:
             let h = 252 + CGFloat(max(0, accounts - 1)) * 54 + (banner ? 34 : 0)
             return CGSize(width: panelSize.width, height: min(panelSize.height, h))
+        case .jira: return CGSize(width: panelSize.width, height: 272 + (jiraBanner ? 36 : 0))
         default: return CGSize(width: panelSize.width, height: 252)
         }
     }
@@ -67,6 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     let approvals = ApprovalCenter()
     let pet = PetModel()
     let agents = AgentActivity()
+    let jira = JiraService()
     private var agentSub: AnyCancellable?
 
     private var panel: NotchPanel!
@@ -74,7 +78,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var monitors: [Any] = []
     private var collapseWork: DispatchWorkItem?
 
+    /// A menu-less (accessory) app gets ⌘V/⌘C/⌘X/⌘A in text fields only through an Edit menu,
+    /// so give it a hidden one for the Jira setup dialog.
+    private func installEditMenu() {
+        let edit = NSMenu(title: "Edit")
+        edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+        edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "Z")
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let editItem = NSMenuItem(title: "Edit", action: nil, keyEquivalent: "")
+        editItem.submenu = edit
+        let main = NSMenu()
+        main.addItem(NSMenuItem(title: "Notchy", action: nil, keyEquivalent: ""))
+        main.addItem(editItem)
+        NSApp.mainMenu = main
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        installEditMenu()
         panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
                            backing: .buffered, defer: false)
         panel.isOpaque = false
@@ -95,6 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .environmentObject(system)
             .environmentObject(approvals)
             .environmentObject(pet)
+            .environmentObject(jira)
         let host = FirstMouseHostingView(rootView: root)
         host.sizingOptions = []
         panel.contentView = host
@@ -137,6 +162,50 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if seconds >= 45 { NSSound(named: "Glass")?.play() }
         }
         agents.start()
+
+        jira.onNewMentions = { [weak self] m in self?.jiraMentioned(m) }
+        jiraTokenSub = jira.$tokenAlert.receive(on: DispatchQueue.main).sink { [weak self] a in
+            Task { @MainActor in self?.jiraTokenAlertChanged(a) }
+        }
+        jira.startPolling()
+    }
+
+    // MARK: - Jira mentions
+
+    private var jiraTokenSub: AnyCancellable?
+
+    /// Token expired or about to: open the Jira tab once per state (and per expiry date), then close again.
+    private func jiraTokenAlertChanged(_ a: JiraTokenAlert?) {
+        guard let a else { return }
+        let seenKey = "jiraTokenAlertSeen"
+        guard UserDefaults.standard.string(forKey: seenKey) != a.key else { return }
+        UserDefaults.standard.set(a.key, forKey: seenKey)
+        guard approvals.queue.isEmpty else { return }
+        NSSound(named: a.level == .expired ? "Basso" : "Funk")?.play()
+        state.tab = .jira
+        setExpanded(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.approvals.queue.isEmpty, self.state.expanded else { return }
+            let e = self.state.expandedSize(approvals: 0, accounts: self.limits.accounts.count, jiraBanner: true)
+            let f = self.panel.frame
+            let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
+            if !open.contains(NSEvent.mouseLocation) { self.setExpanded(false) }
+        }
+    }
+
+    /// Someone @mentioned me: chime, open the notch on the Jira tab, close it again unless the pointer is on it.
+    private func jiraMentioned(_ m: [JiraMention]) {
+        NSSound(named: "Ping")?.play()
+        guard approvals.queue.isEmpty else { return }
+        state.tab = .jira
+        setExpanded(true)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { [weak self] in
+            guard let self, self.approvals.queue.isEmpty, self.state.expanded else { return }
+            let e = self.state.expandedSize(approvals: 0, accounts: self.limits.accounts.count, jiraBanner: self.jira.tokenAlert != nil)
+            let f = self.panel.frame
+            let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
+            if !open.contains(NSEvent.mouseLocation) { self.setExpanded(false) }
+        }
     }
 
     // MARK: - Credit warnings
@@ -234,7 +303,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Width of the collapsed black shape (wider when music shows its wings).
     private var collapsedWidth: CGFloat {
-        RootView.collapsedWidth(notch: state.notchSize, music: music.now, alert: limits.alert)
+        RootView.collapsedWidth(notch: state.notchSize, music: music.now, alert: limits.alert, jira: !jira.unread.isEmpty || jira.tokenAlert != nil)
     }
 
     // MARK: - Hover
@@ -247,7 +316,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let f = panel.frame
         let n = state.notchSize
         if state.expanded {
-            let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil)
+            let e = state.expandedSize(approvals: approvals.queue.count, options: approvals.currentOptionCount, accounts: limits.accounts.count, banner: limits.alert != nil, jiraBanner: jira.tokenAlert != nil)
             let open = NSRect(x: f.midX - e.width / 2, y: f.maxY - e.height, width: e.width, height: e.height).insetBy(dx: -10, dy: -10)
             if open.contains(p) {
                 collapseWork?.cancel(); collapseWork = nil
@@ -271,6 +340,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if on {
             music.refresh()
             if state.tab == .claude { usage.refresh(); limits.refresh() }
+            if state.tab == .jira { jira.refresh() }
         }
     }
 

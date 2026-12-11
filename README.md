@@ -4,6 +4,7 @@ App macOS nhỏ biến notch thành bảng điều khiển, chạy hoàn toàn t
 
 - **Nhạc**: bài đang phát của Spotify / Apple Music, ảnh bìa, tua, play/pause/next.
 - **Claude**: token và chi phí ước tính (phiên 5 giờ, hôm nay, 7 ngày, dự án) đọc từ `~/.claude/projects`, không gọi mạng.
+- **Jira**: sprint đang chạy của board (mặc định `rs2-dev`) — tên sprint, deadline, số task todo, task giao cho bạn, task bạn đang làm kèm hạn. Ai @mention bạn trong comment (3 ngày gần nhất) thì notch tự mở tab Jira kèm âm báo, notch thu gọn hiện @ xanh tới khi bạn xem. Kiểm tra mỗi 2 phút. Bấm "Kết nối Jira" rồi nhập site (`congty.atlassian.net`), e-mail và API token (id.atlassian.com › Security › API tokens); token lưu trong Keychain, chỉ gửi tới site Jira đó.
 - **Hệ thống**: CPU, RAM, pin, ổ đĩa, mạng, nhiệt. Chỉ đo khi tab đang mở.
 - **Duyệt quyền Claude Code**: khi Claude xin chạy lệnh/sửa file, notch tự mở thẻ.
   ⌃⌥Y cho phép · ⌃⌥N từ chối · ⌃⌥A luôn cho phép (theo quy tắc Claude gợi ý).
