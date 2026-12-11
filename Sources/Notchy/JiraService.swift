@@ -401,6 +401,9 @@ struct JiraAPI {
             let issues = page["issues"] as? [[String: Any]] ?? []
             for i in issues {
                 let f = i["fields"] as? [String: Any] ?? [:]
+                // The board shows Epics (and anything above them) as lanes/filters, not as cards: leave them out.
+                let type = f["issuetype"] as? [String: Any]
+                if (type?["hierarchyLevel"] as? Int ?? 0) > 0 || (type?["name"] as? String)?.caseInsensitiveCompare("Epic") == .orderedSame { continue }
                 let st = f["status"] as? [String: Any]
                 let cat = (st?["statusCategory"] as? [String: Any])?["key"] as? String ?? "new"
                 let issue = JiraIssue(key: i["key"] as? String ?? "?", summary: f["summary"] as? String ?? "",
